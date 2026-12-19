@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
@@ -6,80 +5,64 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getLocalPg, withRlsUser } from '@/lib/db/local-pg';
 import { assertPermission, type PermissionKey } from '@/lib/permissions/rbac';
 import type { FarmSummary, SessionContext, UserProfile, UserRoleCode } from '@/types/domain';
+import {
+  ACTIVE_FARM_COOKIE,
+  hashPasswordLocal,
+  LOCAL_SESSION_COOKIE,
+  signLocalSessionToken,
+  verifyLocalSessionToken,
+  verifyPasswordLocal,
+  type LocalTokenPayload,
+  type LocalTokenRegistrationMeta,
+} from '@/lib/auth/token';
 
-export const LOCAL_SESSION_COOKIE = 'ft_local_session';
-export const ACTIVE_FARM_COOKIE = 'ft_active_farm';
+export {
+  ACTIVE_FARM_COOKIE,
+  hashPasswordLocal,
+  LOCAL_SESSION_COOKIE,
+  signLocalSessionToken,
+  verifyLocalSessionToken,
+  verifyPasswordLocal,
+  type LocalTokenPayload,
+  type LocalTokenRegistrationMeta,
+};
 
-function getSigningSecret(): string {
-  return (
-    process.env.FARMTRACK_LOCAL_SESSION_SECRET?.trim() ||
-    'farmtrack-local-demo-hmac-secret-2026-makassar'
-  );
-}
+async function rehydrateRegisteredDemoUserIfNeeded(
+  verified: LocalTokenPayload
+): Promise<void> {
+  if (!verified.reg) return;
+  const pg = await getLocalPg();
+  const existing = await pg.query('SELECT id FROM public.profiles WHERE id = $1', [verified.sub]);
+  if (existing.rows.length > 0) return;
 
-interface LocalTokenPayload {
-  sub: string;
-  email: string;
-  exp: number;
-}
-
-export function signLocalSessionToken(userId: string, email: string, ttlSeconds = 86400 * 7): string {
-  const payload: LocalTokenPayload = {
-    sub: userId,
-    email,
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
-  };
-  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(encoded)
-    .digest('base64url');
-  return `${encoded}.${sig}`;
-}
-
-export function verifyLocalSessionToken(token: string | undefined): LocalTokenPayload | null {
-  if (!token || !token.includes('.')) return null;
-  const [encoded, sig] = token.split('.');
-  if (!encoded || !sig) return null;
-  const expectedSig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(encoded)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as LocalTokenPayload;
-    if (!parsed.sub || parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function hashPasswordLocal(plainPassword: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(plainPassword, salt, 64).toString('hex');
-  return `scrypt:${salt}:${derived}`;
-}
-
-export function verifyPasswordLocal(plainPassword: string, storedHash: string | null): boolean {
-  if (!storedHash) return false;
-  if (storedHash.startsWith('demo:')) {
-    return plainPassword === storedHash.slice(5);
-  }
-  if (storedHash.startsWith('scrypt:')) {
-    const [, salt, hexHash] = storedHash.split(':');
-    if (!salt || !hexHash) return false;
-    const derived = crypto.scryptSync(plainPassword, salt, 64);
-    const storedBuf = Buffer.from(hexHash, 'hex');
-    return derived.length === storedBuf.length && crypto.timingSafeEqual(derived, storedBuf);
-  }
-  return false;
+  const { fullName, farmId, farmCode, farmName, province, regencyCity } = verified.reg;
+  await pg.transaction(async (tx) => {
+    await tx.query(
+      `INSERT INTO auth.users (id, email, raw_user_meta_data)
+       VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
+      [verified.sub, verified.email, JSON.stringify({ full_name: fullName })]
+    );
+    await tx.query(
+      `INSERT INTO public.profiles (id, email, full_name, default_farm_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id) DO NOTHING`,
+      [verified.sub, verified.email, fullName, farmId]
+    );
+    await tx.query(
+      `INSERT INTO public.farms
+        (id, code, name, owner_name, owner_user_id, address, province, regency_city, district, village, is_demo, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Kecamatan Utama', 'Desa Utama', FALSE, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [farmId, farmCode, farmName, fullName, verified.sub, `${regencyCity}, ${province}`, province, regencyCity]
+    );
+    await tx.query(
+      `INSERT INTO public.farm_members (farm_id, user_id, role_code, is_active)
+       VALUES ($1, $2, 'owner', TRUE)
+       ON CONFLICT (farm_id, user_id) DO NOTHING`,
+      [farmId, verified.sub]
+    );
+  });
 }
 
 export async function getSessionContext(): Promise<SessionContext | null> {
@@ -149,6 +132,8 @@ export async function getSessionContext(): Promise<SessionContext | null> {
   const verified = verifyLocalSessionToken(token);
   if (!verified) return null;
 
+  await rehydrateRegisteredDemoUserIfNeeded(verified);
+
   const pg = await getLocalPg();
   return withRlsUser(pg, verified.sub, async (tx) => {
     const profRes = await tx.query<UserProfile>(
@@ -192,7 +177,7 @@ export async function getSessionContext(): Promise<SessionContext | null> {
 export async function requirePageSession(): Promise<SessionContext> {
   const session = await getSessionContext();
   if (!session) {
-    redirect('/login');
+    redirect('/login?reauth=1');
   }
   return session;
 }

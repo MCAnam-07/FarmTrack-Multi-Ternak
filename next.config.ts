@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   cacheComponents: false,
   devIndicators: false,
   serverExternalPackages: ["@electric-sql/pglite"],
+  outputFileTracingIncludes: {
+    "/*": ["./supabase/**/*"],
+    "/**": ["./supabase/**/*"],
+  },
   turbopack: {
     rules: {
       "*.css": {

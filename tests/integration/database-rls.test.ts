@@ -1,6 +1,7 @@
+import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { createMigratedPGlite, withRlsUser } from '@/lib/db/local-pg';
+import { createMigratedPGlite, resolveDefaultPgDataDir, withRlsUser } from '@/lib/db/local-pg';
 
 const USER_OWNER_FARM1 = '20000000-0000-4000-8000-000000000001'; // Budi - Owner Farm 1 (Maros)
 const USER_OPERATOR_FARM1 = '20000000-0000-4000-8000-000000000003'; // Rahmat - Operator Farm 1
@@ -172,5 +173,42 @@ describe('Database Schema, Constraints, Seed & Row Level Security (RLS)', () => 
       );
       expect(txRes.rows.length).toBe(1);
     });
+  });
+
+  it('menangani lingkungan Serverless Vercel dan filesystem read-only (EROFS) tanpa gagal mkdir .data', async () => {
+    const prevVercel = process.env.VERCEL;
+    const prevCustomDir = process.env.FARMTRACK_LOCAL_PG_DIR;
+    try {
+      process.env.VERCEL = '1';
+      delete process.env.FARMTRACK_LOCAL_PG_DIR;
+      const resolvedDir = resolveDefaultPgDataDir();
+      expect(resolvedDir).toBeDefined();
+      expect(resolvedDir?.startsWith(os.tmpdir())).toBe(true);
+      expect(resolvedDir?.includes('.data')).toBe(false);
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+      if (prevCustomDir === undefined) delete process.env.FARMTRACK_LOCAL_PG_DIR;
+      else process.env.FARMTRACK_LOCAL_PG_DIR = prevCustomDir;
+    }
+
+    // Simulasikan direktori read-only (chmod 0555, seperti /var/task di Vercel) tanpa menyentuh /proc
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const readOnlyRoot = path.join(os.tmpdir(), `farmtrack-ro-test-${Date.now()}`);
+    fs.mkdirSync(readOnlyRoot, { recursive: true });
+    fs.chmodSync(readOnlyRoot, 0o555);
+
+    const fallbackPg = await createMigratedPGlite(path.join(readOnlyRoot, '.data', 'farmtrack-pg'));
+    try {
+      const checkFarms = await fallbackPg.query<{ total: string }>(
+        'SELECT COUNT(*)::text AS total FROM public.farms'
+      );
+      expect(Number(checkFarms.rows[0]?.total ?? 0)).toBeGreaterThanOrEqual(2);
+    } finally {
+      await fallbackPg.close();
+      fs.chmodSync(readOnlyRoot, 0o755);
+      fs.rmSync(readOnlyRoot, { recursive: true, force: true });
+    }
   });
 });

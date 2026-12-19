@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { isSupabaseConfigured, getSupabaseEnv } from '@/lib/supabase/config';
-import { LOCAL_SESSION_COOKIE, verifyLocalSessionToken } from '@/lib/auth/session';
+import { LOCAL_SESSION_COOKIE, verifyLocalSessionToken } from '@/lib/auth/token';
 
 const PUBLIC_PATHS = ['/login', '/register', '/forgot-password', '/reset-password'];
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, searchParams } = request.nextUrl;
 
   if (
     pathname.startsWith('/_next') ||
@@ -23,6 +23,7 @@ export async function proxy(request: NextRequest) {
   const isPublicPath = PUBLIC_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
+  const forceReauth = searchParams.get('reauth') === '1';
 
   if (isSupabaseConfigured()) {
     let response = NextResponse.next({ request });
@@ -51,7 +52,7 @@ export async function proxy(request: NextRequest) {
       loginUrl.pathname = '/login';
       return NextResponse.redirect(loginUrl);
     }
-    if (user && isPublicPath) {
+    if (user && isPublicPath && !forceReauth) {
       const dashUrl = request.nextUrl.clone();
       dashUrl.pathname = '/dashboard';
       return NextResponse.redirect(dashUrl);
@@ -61,7 +62,7 @@ export async function proxy(request: NextRequest) {
 
   // Mode Demonstrasi Lokal: verifikasi tanda tangan HMAC cookie sesi
   const token = request.cookies.get(LOCAL_SESSION_COOKIE)?.value;
-  const verified = verifyLocalSessionToken(token);
+  const verified = forceReauth ? null : verifyLocalSessionToken(token);
 
   if (!verified && !isPublicPath) {
     const loginUrl = request.nextUrl.clone();

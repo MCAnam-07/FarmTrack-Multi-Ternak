@@ -136,7 +136,14 @@ export async function POST(request: Request) {
       );
     });
 
-    const token = signLocalSessionToken(userId, normalizedEmail);
+    const token = signLocalSessionToken(userId, normalizedEmail, 86400 * 7, {
+      fullName,
+      farmId,
+      farmCode,
+      farmName,
+      province,
+      regencyCity,
+    });
     const cookieStore = await cookies();
     cookieStore.set(LOCAL_SESSION_COOKIE, token, {
       httpOnly: true,
