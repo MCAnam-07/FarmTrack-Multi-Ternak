@@ -1,0 +1,36 @@
+# Panduan Deployment Produksi — FarmTrack Multi-Ternak
+
+## 1. Persiapan Proyek Supabase Cloud
+
+1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
+2. Jalankan file migrasi SQL secara berurutan melalui Supabase CLI (`supabase db push`) atau SQL Editor:
+   - `supabase/migrations/0001_initial_schema.sql`
+   - `supabase/migrations/0002_rls_and_storage.sql`
+3. (Opsional untuk lingkungan staging/demo) Jalankan `supabase/seed.sql` untuk mengisi referensi 13 spesies, ras, kategori keuangan, dan unit peternakan contoh (`is_demo = true`).
+4. Pastikan bucket Storage `farm-vault` berstatus **Private** (`public = false`).
+
+## 2. Konfigurasi Variabel Lingkungan
+
+Atur variabel lingkungan berikut pada platform hosting (Vercel / Cloud Run / Docker / VPS):
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
+NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET=farm-vault
+NEXT_PUBLIC_DEFAULT_TIMEZONE=Asia/Makassar
+```
+
+> **Keamanan**: Jangan pernah memasukkan `SUPABASE_SERVICE_ROLE_KEY` ke dalam variabel berawalan `NEXT_PUBLIC_` atau ke dalam kode frontend.
+
+## 3. Build dan Menjalankan Produksi
+
+```bash
+npm ci
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+npm run start
+```
+
+Pastikan aplikasi disajikan melalui **HTTPS** di lingkungan produksi agar Service Worker PWA (`/sw.js`) dan instalasi layar utama perangkat mobile berfungsi penuh.
