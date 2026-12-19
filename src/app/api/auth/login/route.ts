@@ -6,6 +6,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getLocalPg } from '@/lib/db/local-pg';
 import {
   ACTIVE_FARM_COOKIE,
+  FORCE_DEMO_COOKIE,
   LOCAL_SESSION_COOKIE,
   signLocalSessionToken,
   verifyPasswordLocal,
@@ -13,7 +14,8 @@ import {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    const body = (await request.json()) as Record<string, unknown>;
+    const useLocalDemo = Boolean(body.useLocalDemo);
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -24,8 +26,12 @@ export async function POST(request: Request) {
 
     const { email, password } = parsed.data;
     const normalizedEmail = email.toLowerCase();
+    const cookieStore = await cookies();
 
-    if (isSupabaseConfigured()) {
+    if (isSupabaseConfigured() && !useLocalDemo) {
+      cookieStore.delete(FORCE_DEMO_COOKIE);
+      cookieStore.delete(LOCAL_SESSION_COOKIE);
+
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
         return NextResponse.json({ error: 'Layanan autentikasi belum siap.' }, { status: 500 });
@@ -35,15 +41,15 @@ export async function POST(request: Request) {
         password,
       });
       if (error || !data.user) {
-        return NextResponse.json(
-          { error: 'Email atau kata sandi salah.' },
-          { status: 401 }
-        );
+        const msg = error?.message?.toLowerCase().includes('email not confirmed')
+          ? 'Alamat email Anda belum dikonfirmasi. Silakan periksa kotak masuk email verifikasi dari Supabase.'
+          : 'Email atau kata sandi salah.';
+        return NextResponse.json({ error: msg }, { status: 401 });
       }
-      return NextResponse.json({ ok: true, userId: data.user.id });
+      return NextResponse.json({ ok: true, userId: data.user.id, mode: 'supabase_cloud' });
     }
 
-    // Mode Demonstrasi Lokal (PostgreSQL PGlite)
+    // Mode Demonstrasi Lokal / Sandbox (PostgreSQL PGlite)
     const pg = await getLocalPg();
     const userRes = await pg.query<{
       id: string;
@@ -69,13 +75,21 @@ export async function POST(request: Request) {
     }
 
     const token = signLocalSessionToken(user.id, user.email);
-    const cookieStore = await cookies();
     cookieStore.set(LOCAL_SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
       path: '/',
       maxAge: 86400 * 7,
     });
+
+    if (isSupabaseConfigured()) {
+      cookieStore.set(FORCE_DEMO_COOKIE, '1', {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 86400 * 7,
+      });
+    }
 
     if (user.default_farm_id) {
       cookieStore.set(ACTIVE_FARM_COOKIE, user.default_farm_id, {
@@ -92,7 +106,7 @@ export async function POST(request: Request) {
       [user.default_farm_id, user.id, user.full_name, String(user.id)]
     );
 
-    return NextResponse.json({ ok: true, userId: user.id });
+    return NextResponse.json({ ok: true, userId: user.id, mode: 'local_postgres_demo' });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Gagal memproses login.' },

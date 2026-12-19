@@ -51,6 +51,7 @@ export async function POST(request: Request) {
           farmId,
           role,
           action: item.action,
+          backendMode: session.backendMode,
           payload: {
             ...item.payload,
             idempotency_key: item.idempotency_key,

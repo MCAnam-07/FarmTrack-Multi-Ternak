@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { isSupabaseConfigured, getSupabaseEnv } from '@/lib/supabase/config';
-import { LOCAL_SESSION_COOKIE, verifyLocalSessionToken } from '@/lib/auth/token';
+import {
+  FORCE_DEMO_COOKIE,
+  LOCAL_SESSION_COOKIE,
+  verifyLocalSessionToken,
+} from '@/lib/auth/token';
 
 const PUBLIC_PATHS = ['/login', '/register', '/forgot-password', '/reset-password'];
 
@@ -24,8 +28,9 @@ export async function proxy(request: NextRequest) {
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
   const forceReauth = searchParams.get('reauth') === '1';
+  const forceLocalDemo = request.cookies.get(FORCE_DEMO_COOKIE)?.value === '1';
 
-  if (isSupabaseConfigured()) {
+  if (isSupabaseConfigured() && !forceLocalDemo) {
     let response = NextResponse.next({ request });
     const { url, anonKey } = getSupabaseEnv();
     const supabase = createServerClient(url, anonKey, {

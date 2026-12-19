@@ -7,6 +7,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getLocalPg } from '@/lib/db/local-pg';
 import {
   ACTIVE_FARM_COOKIE,
+  FORCE_DEMO_COOKIE,
   hashPasswordLocal,
   LOCAL_SESSION_COOKIE,
   signLocalSessionToken,
@@ -26,8 +27,12 @@ export async function POST(request: Request) {
     const { fullName, email, password, farmName, province, regencyCity } = parsed.data;
     const normalizedEmail = email.toLowerCase();
     const farmCode = `FT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const cookieStore = await cookies();
 
     if (isSupabaseConfigured()) {
+      cookieStore.delete(FORCE_DEMO_COOKIE);
+      cookieStore.delete(LOCAL_SESSION_COOKIE);
+
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
         return NextResponse.json({ error: 'Layanan autentikasi belum siap.' }, { status: 500 });
@@ -36,7 +41,12 @@ export async function POST(request: Request) {
         email: normalizedEmail,
         password,
         options: {
-          data: { full_name: fullName },
+          data: {
+            full_name: fullName,
+            farm_name: farmName,
+            province,
+            regency_city: regencyCity,
+          },
         },
       });
       if (error || !data.user) {
@@ -46,6 +56,17 @@ export async function POST(request: Request) {
         );
       }
 
+      // Apabila proyek Supabase mengaktifkan Confirm Email, sesi belum aktif sampai tautan email diklik
+      if (!data.session) {
+        return NextResponse.json({
+          ok: true,
+          userId: data.user.id,
+          requiresEmailConfirmation: true,
+          message:
+            'Pendaftaran berhasil! Silakan periksa kotak masuk email Anda dan klik tautan verifikasi sebelum masuk ke dashboard.',
+        });
+      }
+
       const userId = data.user.id;
       await supabase.from('profiles').upsert({
         id: userId,
@@ -53,38 +74,49 @@ export async function POST(request: Request) {
         full_name: fullName,
       });
 
-      const { data: farmData } = await supabase
-        .from('farms')
-        .insert({
-          code: farmCode,
-          name: farmName,
-          owner_name: fullName,
-          owner_user_id: userId,
-          address: `${regencyCity}, ${province}`,
-          province,
-          regency_city: regencyCity,
-          district: '-',
-          village: '-',
-          is_demo: false,
-          created_by: userId,
-        })
-        .select('id')
-        .single();
+      const rpcRes = await supabase.rpc('ensure_my_default_farm', {
+        p_farm_name: farmName,
+        p_province: province,
+        p_regency_city: regencyCity,
+      });
 
-      if (farmData?.id) {
-        await supabase.from('farm_members').insert({
-          farm_id: farmData.id,
-          user_id: userId,
-          role_code: 'owner',
-          is_active: true,
-        });
-        await supabase
-          .from('profiles')
-          .update({ default_farm_id: farmData.id })
-          .eq('id', userId);
+      if (rpcRes.error) {
+        const { data: farmData } = await supabase
+          .from('farms')
+          .insert({
+            code: farmCode,
+            name: farmName,
+            owner_name: fullName,
+            owner_user_id: userId,
+            address: `${regencyCity}, ${province}`,
+            province,
+            regency_city: regencyCity,
+            district: 'Kecamatan Utama',
+            village: 'Desa Utama',
+            is_demo: false,
+            created_by: userId,
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (farmData?.id) {
+          await supabase.from('farm_members').upsert(
+            {
+              farm_id: farmData.id,
+              user_id: userId,
+              role_code: 'owner',
+              is_active: true,
+            },
+            { onConflict: 'farm_id,user_id' }
+          );
+          await supabase
+            .from('profiles')
+            .update({ default_farm_id: farmData.id })
+            .eq('id', userId);
+        }
       }
 
-      return NextResponse.json({ ok: true, userId });
+      return NextResponse.json({ ok: true, userId, requiresEmailConfirmation: false });
     }
 
     // Mode Demonstrasi Lokal (PostgreSQL PGlite)
@@ -107,7 +139,12 @@ export async function POST(request: Request) {
       await tx.query(
         `INSERT INTO auth.users (id, email, encrypted_password, raw_user_meta_data)
          VALUES ($1, $2, $3, $4::jsonb)`,
-        [userId, normalizedEmail, passwordHash, JSON.stringify({ full_name: fullName })]
+        [
+          userId,
+          normalizedEmail,
+          passwordHash,
+          JSON.stringify({ full_name: fullName, is_demo: true }),
+        ]
       );
       await tx.query(
         `INSERT INTO public.profiles (id, email, full_name)
@@ -144,7 +181,6 @@ export async function POST(request: Request) {
       province,
       regencyCity,
     });
-    const cookieStore = await cookies();
     cookieStore.set(LOCAL_SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -158,7 +194,7 @@ export async function POST(request: Request) {
       maxAge: 86400 * 30,
     });
 
-    return NextResponse.json({ ok: true, userId, farmId });
+    return NextResponse.json({ ok: true, userId, farmId, requiresEmailConfirmation: false });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Gagal mendaftarkan akun.' },

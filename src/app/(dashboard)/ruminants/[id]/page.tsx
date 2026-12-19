@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
-import { requirePageSession } from '@/lib/auth/session';
-import { getFarmWorkspaceSnapshot } from '@/lib/db/repository';
+import { loadPageWorkspace } from '@/lib/auth/workspace';
+import { WorkspaceSetupView } from '@/components/layout/workspace-setup-view';
 import { IndividualAnimalProfileView } from '@/features/ruminants/ruminant-views';
 
 export const metadata: Metadata = {
@@ -13,8 +13,10 @@ export default async function RuminantProfilePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const session = await requirePageSession();
-  const snapshot = await getFarmWorkspaceSnapshot(session.user.id, session.activeFarm!.id);
+  const { session, snapshot, errorMessage } = await loadPageWorkspace();
+  if (!snapshot) {
+    return <WorkspaceSetupView session={session} errorMessage={errorMessage} />;
+  }
   return (
     <IndividualAnimalProfileView
       snapshot={snapshot}

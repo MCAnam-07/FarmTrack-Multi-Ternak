@@ -211,4 +211,34 @@ describe('Database Schema, Constraints, Seed & Row Level Security (RLS)', () => 
       fs.rmSync(readOnlyRoot, { recursive: true, force: true });
     }
   });
+
+  it('membuat profil, peternakan pertama, dan keanggotaan owner otomatis bagi pengguna baru Supabase Auth (migrasi 0003)', async () => {
+    const newCloudUserId = '29999999-0000-4000-8000-000000000099';
+    await pg.query(
+      `INSERT INTO auth.users (id, email, raw_user_meta_data)
+       VALUES ($1, 'pemilik.baru@peternakan.id', '{"full_name":"Ir. Surya Darma","farm_name":"Peternakan Surya Mandiri","province":"Sulawesi Selatan","regency_city":"Kab. Bone"}'::jsonb)`,
+      [newCloudUserId]
+    );
+
+    await withRlsUser(pg, newCloudUserId, async (tx) => {
+      const prof = await tx.query<{ full_name: string; default_farm_id: string | null }>(
+        'SELECT full_name, default_farm_id FROM public.profiles WHERE id = $1',
+        [newCloudUserId]
+      );
+      expect(prof.rows.length).toBe(1);
+      expect(prof.rows[0].full_name).toBe('Ir. Surya Darma');
+      expect(prof.rows[0].default_farm_id).toBeTruthy();
+
+      const member = await tx.query<{ role_code: string; farm_name: string }>(
+        `SELECT fm.role_code, f.name AS farm_name
+         FROM public.farm_members fm
+         JOIN public.farms f ON f.id = fm.farm_id
+         WHERE fm.user_id = $1`,
+        [newCloudUserId]
+      );
+      expect(member.rows.length).toBe(1);
+      expect(member.rows[0].role_code).toBe('owner');
+      expect(member.rows[0].farm_name).toBe('Peternakan Surya Mandiri');
+    });
+  });
 });

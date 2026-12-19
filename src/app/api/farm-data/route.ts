@@ -5,7 +5,9 @@ import { getFarmWorkspaceSnapshot } from '@/lib/db/repository';
 export async function GET() {
   try {
     const { session, farmId } = await requireApiSession('farm.read');
-    const snapshot = await getFarmWorkspaceSnapshot(session.user.id, farmId);
+    const snapshot = await getFarmWorkspaceSnapshot(session.user.id, farmId, {
+      backendMode: session.backendMode,
+    });
     return NextResponse.json(
       { ok: true, session, snapshot },
       {

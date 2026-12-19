@@ -11,10 +11,11 @@ Aplikasi siap di-deploy langsung ke **Vercel** baik dalam **Mode Produksi (Supab
 ## 2. Persiapan Proyek Supabase Cloud (Produksi Permanen)
 
 1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
-2. Jalankan file migrasi SQL secara berurutan melalui Supabase CLI (`supabase db push`) atau SQL Editor:
+2. Jalankan ketiga file migrasi SQL secara berurutan melalui Supabase CLI (`supabase db push`) atau **Supabase Dashboard &rarr; SQL Editor**:
    - `supabase/migrations/0001_initial_schema.sql`
    - `supabase/migrations/0002_rls_and_storage.sql`
-3. (Opsional untuk lingkungan staging/demo) Jalankan `supabase/seed.sql` untuk mengisi referensi 13 spesies, ras, kategori keuangan, dan unit peternakan contoh (`is_demo = true`).
+   - `supabase/migrations/0003_reference_seed_and_auth_trigger.sql` *(memuat data referensi wajib 6 peran, 13 spesies, 19 ras, 15 kategori keuangan, serta trigger otomatis pembuatan profil & peternakan pertama pengguna baru termasuk ketika Email Confirmation aktif)*.
+3. (Opsional untuk lingkungan staging/demo) Jalankan `supabase/seed.sql` apabila ingin menyertakan unit peternakan contoh (`is_demo = true`).
 4. Pastikan bucket Storage `farm-vault` berstatus **Private** (`public = false`).
 
 ## 3. Konfigurasi Variabel Lingkungan

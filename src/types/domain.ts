@@ -130,12 +130,18 @@ export interface FarmSummary {
   updated_at: string;
 }
 
+export interface WorkspaceSetupIssue {
+  kind: 'supabase_schema_missing' | 'supabase_roles_missing' | 'no_active_farm';
+  detail: string;
+}
+
 export interface SessionContext {
   user: UserProfile;
   activeFarm: FarmSummary | null;
   farms: Array<FarmSummary & { role_code: UserRoleCode }>;
   activeRole: UserRoleCode | null;
   backendMode: 'supabase_cloud' | 'local_postgres_demo';
+  setupIssue?: WorkspaceSetupIssue | null;
 }
 
 export interface SpeciesRecord {

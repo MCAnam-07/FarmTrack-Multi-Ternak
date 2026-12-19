@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Database, LogIn, Sprout } from 'lucide-react';
+import { Cloud, Database, LogIn, Sprout } from 'lucide-react';
 import { toast } from 'sonner';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { loginSchema, type LoginInput } from '@/lib/validations/auth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormField, Input } from '@/components/ui/form-fields';
@@ -54,6 +55,7 @@ const DEMO_ACCOUNTS = [
 
 export default function LoginPage() {
   const router = useRouter();
+  const cloudConfigured = isSupabaseConfigured();
   const [submitting, setSubmitting] = React.useState(false);
 
   const {
@@ -64,24 +66,28 @@ export default function LoginPage() {
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: 'budi.santoso@demo.farmtrack.id',
-      password: 'FarmTrack2026!',
+      email: cloudConfigured ? '' : 'budi.santoso@demo.farmtrack.id',
+      password: cloudConfigured ? '' : 'FarmTrack2026!',
     },
   });
 
-  async function onSubmit(values: LoginInput) {
+  async function performLogin(values: LoginInput, useLocalDemo = false) {
     setSubmitting(true);
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, useLocalDemo }),
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok) {
         throw new Error(json.error ?? 'Gagal masuk ke aplikasi.');
       }
-      toast.success('Berhasil masuk ke FarmTrack Multi-Ternak');
+      toast.success(
+        useLocalDemo
+          ? 'Masuk ke Sandbox Mode Demonstrasi Lokal'
+          : 'Berhasil masuk ke FarmTrack Multi-Ternak'
+      );
       router.push('/dashboard');
       router.refresh();
     } catch (err) {
@@ -91,9 +97,17 @@ export default function LoginPage() {
     }
   }
 
-  function fillDemoAccount(email: string) {
+  async function onSubmit(values: LoginInput) {
+    const isDemoEmail = DEMO_ACCOUNTS.some((a) => a.email === values.email.trim().toLowerCase());
+    await performLogin(values, isDemoEmail && !cloudConfigured ? true : isDemoEmail);
+  }
+
+  function handleDemoQuickSelect(email: string) {
     setValue('email', email, { shouldValidate: true });
     setValue('password', 'FarmTrack2026!', { shouldValidate: true });
+    if (cloudConfigured) {
+      void performLogin({ email, password: 'FarmTrack2026!' }, true);
+    }
   }
 
   return (
@@ -108,23 +122,37 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-950">
-        <Database className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-        <div>
-          <p className="font-semibold">Mode Demonstrasi Lokal Aktif (PostgreSQL Terintegrasi)</p>
-          <p className="mt-0.5 text-amber-900/90">
-            Menjalankan skema, RLS, dan data seed Supabase secara lokal. Konfigurasikan{' '}
-            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px]">.env.local</code>{' '}
-            untuk terhubung ke Supabase Cloud.
-          </p>
+      {cloudConfigured ? (
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs text-emerald-950">
+          <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+          <div>
+            <p className="font-semibold">Mode Produksi Aktif (Supabase Cloud PostgreSQL)</p>
+            <p className="mt-0.5 text-emerald-900/90">
+              Masuk dengan akun peternakan terdaftar Anda, atau pilih salah satu akun sandbox di bawah untuk mencoba Mode Demonstrasi Lokal.
+            </p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-950">
+          <Database className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div>
+            <p className="font-semibold">Mode Demonstrasi Lokal Aktif (PostgreSQL Terintegrasi)</p>
+            <p className="mt-0.5 text-amber-900/90">
+              Menjalankan skema, RLS, dan data seed Supabase secara lokal. Konfigurasikan{' '}
+              <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px]">.env.local</code>{' '}
+              untuk terhubung ke Supabase Cloud.
+            </p>
+          </div>
+        </div>
+      )}
 
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-lg">Masuk ke Akun</CardTitle>
-            <Badge variant="demo">PostgreSQL Terintegrasi</Badge>
+            <Badge variant={cloudConfigured ? 'success' : 'demo'}>
+              {cloudConfigured ? 'Supabase Cloud' : 'PostgreSQL Terintegrasi'}
+            </Badge>
           </div>
           <CardDescription>
             Masukkan email dan kata sandi Anda untuk mengakses pencatatan peternakan.
@@ -180,20 +208,21 @@ export default function LoginPage() {
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-950">
               <Database className="h-3.5 w-3.5 text-amber-700" />
-              Pilih Cepat Akun Demonstrasi Lokal
+              Pilih Cepat Akun Demonstrasi Lokal (Sandbox)
             </span>
             <span className="text-[11px] font-mono text-amber-800">Sandi: FarmTrack2026!</span>
           </div>
           <p className="text-[11px] text-amber-900/80">
-            Klik salah satu peran di bawah untuk mengisi kredensial demo dan menguji perbedaan hak akses (RBAC &amp; RLS):
+            Klik salah satu peran di bawah untuk{cloudConfigured ? ' langsung masuk ke sandbox demo lokal dan' : ''} menguji perbedaan hak akses (RBAC &amp; RLS):
           </p>
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {DEMO_ACCOUNTS.map((acc) => (
               <button
                 key={acc.email}
                 type="button"
-                onClick={() => fillDemoAccount(acc.email)}
-                className="flex flex-col items-start rounded-lg border border-amber-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-primary hover:bg-emerald-50/50 cursor-pointer"
+                disabled={submitting}
+                onClick={() => handleDemoQuickSelect(acc.email)}
+                className="flex flex-col items-start rounded-lg border border-amber-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-primary hover:bg-emerald-50/50 cursor-pointer disabled:opacity-60"
               >
                 <span className="text-xs font-semibold text-slate-900">{acc.role}</span>
                 <span className="text-[11px] text-slate-500 truncate w-full">{acc.name}</span>

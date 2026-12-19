@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
-import { requirePageSession } from '@/lib/auth/session';
-import { getFarmWorkspaceSnapshot } from '@/lib/db/repository';
+import { loadPageWorkspace } from '@/lib/auth/workspace';
+import { WorkspaceSetupView } from '@/components/layout/workspace-setup-view';
 import { ReportsCenterView } from '@/features/reports/reports-view';
 import { PageSkeleton } from '@/components/ui/states';
 
@@ -10,8 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default async function ReportsPage() {
-  const session = await requirePageSession();
-  const snapshot = await getFarmWorkspaceSnapshot(session.user.id, session.activeFarm!.id);
+  const { session, snapshot, errorMessage } = await loadPageWorkspace();
+  if (!snapshot) {
+    return <WorkspaceSetupView session={session} errorMessage={errorMessage} />;
+  }
   return (
     <Suspense fallback={<PageSkeleton />}>
       <ReportsCenterView snapshot={snapshot} />

@@ -65,6 +65,7 @@ function readBundledSql(
   fileKey:
     | 'supabase/migrations/0001_initial_schema.sql'
     | 'supabase/migrations/0002_rls_and_storage.sql'
+    | 'supabase/migrations/0003_reference_seed_and_auth_trigger.sql'
     | 'supabase/seed.sql'
 ): string {
   switch (fileKey) {
@@ -76,6 +77,16 @@ function readBundledSql(
     case 'supabase/migrations/0002_rls_and_storage.sql':
       return fs.readFileSync(
         path.join(process.cwd(), 'supabase', 'migrations', '0002_rls_and_storage.sql'),
+        'utf8'
+      );
+    case 'supabase/migrations/0003_reference_seed_and_auth_trigger.sql':
+      return fs.readFileSync(
+        path.join(
+          process.cwd(),
+          'supabase',
+          'migrations',
+          '0003_reference_seed_and_auth_trigger.sql'
+        ),
         'utf8'
       );
     case 'supabase/seed.sql':
@@ -120,6 +131,7 @@ export async function createMigratedPGlite(dataDir?: string): Promise<PGlite> {
   const sqlKeys = [
     'supabase/migrations/0001_initial_schema.sql',
     'supabase/migrations/0002_rls_and_storage.sql',
+    'supabase/migrations/0003_reference_seed_and_auth_trigger.sql',
     'supabase/seed.sql',
   ] as const;
 

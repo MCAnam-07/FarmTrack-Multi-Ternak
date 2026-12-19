@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 export const LOCAL_SESSION_COOKIE = 'ft_local_session';
 export const ACTIVE_FARM_COOKIE = 'ft_active_farm';
+export const FORCE_DEMO_COOKIE = 'ft_force_local_demo';
 
 function getSigningSecret(): string {
   return (

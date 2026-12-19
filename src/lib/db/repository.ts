@@ -84,9 +84,14 @@ export interface WorkspaceSnapshot {
 
 export async function getFarmWorkspaceSnapshot(
   userId: string,
-  farmId: string
+  farmId: string,
+  options?: { backendMode?: 'supabase_cloud' | 'local_postgres_demo' }
 ): Promise<WorkspaceSnapshot> {
-  if (isSupabaseConfigured()) {
+  const useSupabase = options?.backendMode
+    ? options.backendMode === 'supabase_cloud'
+    : isSupabaseConfigured();
+
+  if (useSupabase) {
     const supabase = await createSupabaseServerClient();
     if (!supabase) throw new Error('Koneksi Supabase tidak tersedia.');
 
@@ -127,7 +132,7 @@ export async function getFarmWorkspaceSnapshot(
       auditRes,
       conflictsRes,
     ] = await Promise.all([
-      supabase.from('farms').select('*').eq('id', farmId).single(),
+      supabase.from('farms').select('*').eq('id', farmId).maybeSingle(),
       supabase.from('species').select('*').order('livestock_group'),
       supabase.from('breeds').select('*').order('name'),
       supabase.from('farm_locations').select('*').eq('farm_id', farmId).order('code'),
@@ -139,7 +144,7 @@ export async function getFarmWorkspaceSnapshot(
       supabase.from('population_events').select('*').eq('farm_id', farmId).order('event_date', { ascending: false }),
       supabase.from('weight_records').select('*').eq('farm_id', farmId).order('record_date', { ascending: false }),
       supabase.from('feed_materials').select('*').eq('farm_id', farmId).order('code'),
-      supabase.from('feed_formulations').select('*, feed_formulation_items(*)').eq('farm_id', farmId),
+      supabase.from('feed_formulations').select('*').eq('farm_id', farmId).order('code'),
       supabase.from('feed_records').select('*').eq('farm_id', farmId).order('feed_date', { ascending: false }),
       supabase.from('health_records').select('*').eq('farm_id', farmId).order('checkup_date', { ascending: false }),
       supabase.from('treatment_records').select('*').eq('farm_id', farmId).order('treatment_date', { ascending: false }),
@@ -158,15 +163,65 @@ export async function getFarmWorkspaceSnapshot(
       supabase.from('sales_records').select('*').eq('farm_id', farmId).order('sale_date', { ascending: false }),
       supabase.from('tasks').select('*').eq('farm_id', farmId).order('due_date', { ascending: true }),
       supabase.from('notifications').select('*').eq('farm_id', farmId).order('created_at', { ascending: false }),
-      supabase.from('farm_members').select('*, profiles(full_name, email)').eq('farm_id', farmId),
+      supabase.from('farm_members').select('*').eq('farm_id', farmId),
       supabase.from('roles').select('*'),
       supabase.from('audit_logs').select('*').eq('farm_id', farmId).order('created_at', { ascending: false }).limit(100),
       supabase.from('sync_conflicts').select('*').eq('farm_id', farmId).order('detected_at', { ascending: false }),
     ]);
 
     if (!farmRes.data) {
-      throw new Error('Peternakan tidak ditemukan atau akses ditolak oleh RLS.');
+      throw new Error(
+        farmRes.error?.message ?? 'Peternakan tidak ditemukan atau akses ditolak oleh RLS.'
+      );
     }
+
+    // Gabungkan profil anggota tanpa PostgREST embed ambigu (farm_members memiliki user_id dan invited_by ke profiles)
+    const rawMembers = (membersRes.data ?? []) as Array<Record<string, unknown>>;
+    const memberUserIds = Array.from(
+      new Set(rawMembers.map((m) => String(m.user_id ?? '')).filter(Boolean))
+    );
+    const profileMap = new Map<string, { full_name: string; email: string }>();
+    if (memberUserIds.length > 0) {
+      const { data: profRows } = await supabase
+        .from('profiles')
+        .select('id, full_name, email')
+        .in('id', memberUserIds);
+      for (const p of profRows ?? []) {
+        profileMap.set(String(p.id), {
+          full_name: String(p.full_name ?? ''),
+          email: String(p.email ?? ''),
+        });
+      }
+    }
+    const enrichedMembers = rawMembers.map((m) => {
+      const prof = profileMap.get(String(m.user_id ?? ''));
+      return {
+        ...m,
+        full_name: prof?.full_name ?? 'Anggota',
+        email: prof?.email ?? '',
+      };
+    });
+
+    // Gabungkan komposisi bahan formulasi pakan
+    const rawFormulations = (feedFormRes.data ?? []) as Array<Record<string, unknown>>;
+    const formIds = rawFormulations.map((f) => String(f.id ?? '')).filter(Boolean);
+    const itemsByFormulation = new Map<string, Array<Record<string, unknown>>>();
+    if (formIds.length > 0) {
+      const { data: formItemRows } = await supabase
+        .from('feed_formulation_items')
+        .select('*')
+        .in('formulation_id', formIds);
+      for (const item of (formItemRows ?? []) as Array<Record<string, unknown>>) {
+        const fId = String(item.formulation_id);
+        const list = itemsByFormulation.get(fId) ?? [];
+        list.push(item);
+        itemsByFormulation.set(fId, list);
+      }
+    }
+    const formulationsWithItems = rawFormulations.map((f) => ({
+      ...f,
+      feed_formulation_items: itemsByFormulation.get(String(f.id)) ?? [],
+    }));
 
     return enrichSnapshot({
       farm: farmRes.data as FarmSummary,
@@ -181,7 +236,7 @@ export async function getFarmWorkspaceSnapshot(
       populationEvents: popRes.data ?? [],
       weightRecords: weightRes.data ?? [],
       feedMaterials: feedMatRes.data ?? [],
-      feedFormulations: feedFormRes.data ?? [],
+      feedFormulations: formulationsWithItems,
       feedRecords: feedRecRes.data ?? [],
       healthRecords: healthRes.data ?? [],
       treatmentRecords: treatRes.data ?? [],
@@ -200,7 +255,7 @@ export async function getFarmWorkspaceSnapshot(
       salesRecords: salesRes.data ?? [],
       tasks: tasksRes.data ?? [],
       notifications: notifRes.data ?? [],
-      members: membersRes.data ?? [],
+      members: enrichedMembers,
       roles: rolesRes.data ?? [],
       auditLogs: auditRes.data ?? [],
       syncConflicts: (conflictsRes.data ?? []) as SyncConflictRecord[],
@@ -635,6 +690,7 @@ export async function applyDomainMutation(params: {
   role: UserRoleCode;
   action: MutationActionName;
   payload: Record<string, unknown>;
+  backendMode?: 'supabase_cloud' | 'local_postgres_demo';
 }): Promise<{
   ok: boolean;
   status: 'applied' | 'already_applied' | 'conflict';
@@ -642,6 +698,15 @@ export async function applyDomainMutation(params: {
   warnings?: string[];
   conflict?: SyncConflictRecord;
 }> {
+  const useSupabase = params.backendMode
+    ? params.backendMode === 'supabase_cloud'
+    : isSupabaseConfigured();
+
+  if (useSupabase) {
+    const { applySupabaseCloudMutation } = await import('@/lib/db/supabase-mutations');
+    return applySupabaseCloudMutation(params);
+  }
+
   const { userId, actorName, farmId, role, action, payload } = params;
   const warnings: string[] = [];
 

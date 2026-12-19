@@ -21,7 +21,10 @@ export async function POST(request: Request) {
 
       if (isSupabaseConfigured()) {
         const supabase = await createSupabaseServerClient();
-        const { error } = await supabase!.auth.updateUser({
+        if (!supabase) {
+          return NextResponse.json({ error: 'Layanan autentikasi belum siap.' }, { status: 500 });
+        }
+        const { error } = await supabase.auth.updateUser({
           password: parsed.data.newPassword,
         });
         if (error) {
@@ -60,7 +63,10 @@ export async function POST(request: Request) {
 
     if (isSupabaseConfigured()) {
       const supabase = await createSupabaseServerClient();
-      const { error } = await supabase!.auth.resetPasswordForEmail(parsed.data.email.toLowerCase(), {
+      if (!supabase) {
+        return NextResponse.json({ error: 'Layanan autentikasi belum siap.' }, { status: 500 });
+      }
+      const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email.toLowerCase(), {
         redirectTo: `${url.origin}/reset-password`,
       });
       if (error) {

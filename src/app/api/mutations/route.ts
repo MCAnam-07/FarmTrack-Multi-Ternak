@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { ZodError } from 'zod';
-import { requireApiSession } from '@/lib/auth/session';
+import { ACTIVE_FARM_COOKIE, requireApiSession } from '@/lib/auth/session';
 import { applyDomainMutation, type MutationActionName } from '@/lib/db/repository';
 import { AuthorizationError } from '@/lib/permissions/rbac';
 
 export async function POST(request: Request) {
   try {
-    const { session, farmId, role } = await requireApiSession();
     const body = (await request.json()) as {
       action?: MutationActionName;
       payload?: Record<string, unknown>;
@@ -19,6 +19,10 @@ export async function POST(request: Request) {
       );
     }
 
+    const { session, farmId, role } = await requireApiSession(undefined, {
+      allowWithoutFarm: body.action === 'create_farm',
+    });
+
     const result = await applyDomainMutation({
       userId: session.user.id,
       actorName: session.user.full_name,
@@ -26,7 +30,18 @@ export async function POST(request: Request) {
       role,
       action: body.action,
       payload: body.payload,
+      backendMode: session.backendMode,
     });
+
+    if (body.action === 'create_farm' && result.ok && result.id) {
+      const cookieStore = await cookies();
+      cookieStore.set(ACTIVE_FARM_COOKIE, result.id, {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 86400 * 30,
+      });
+    }
 
     if (result.status === 'conflict') {
       return NextResponse.json(result, { status: 409 });
